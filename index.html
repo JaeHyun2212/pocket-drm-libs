@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <script>
+        window.__POCKET_ERRORS = [];
+        window.addEventListener("error", (e) => {
+            window.__POCKET_ERRORS.push(e.message || ("Load error: " + (e.target && e.target.src)));
+        }, true);
+        window.addEventListener("unhandledrejection", (e) => {
+            let msg = (e.reason && e.reason.message) ? e.reason.message : String(e.reason);
+            window.__POCKET_ERRORS.push("Promise: " + msg);
+        });
+    </script>
+</head>
+<body>
+    <script src="https://cdn.jsdelivr.net/npm/node-forge@1.4.4/dist/forge.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/protobufjs@8.8.1/dist/protobuf.min.js"></script>
+    <script src="./license_protocol.min.js"></script>
+
+    <script type="module">
+        import { WidevineDevice } from "./device.js";
+        import { Session } from "./cdm.js";
+        import { Util } from "./util.js";
+
+        window.activeSession = null;
+
+        function getCleanPayload(psshB64) {
+            let bytes = Util.b64.decode(psshB64);
+            if (bytes.length > 32 && bytes[4] === 0x70 && bytes[5] === 0x73 && bytes[6] === 0x73 && bytes[7] === 0x68) {
+                let view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                let version = view.getUint8(8);
+                let dataOffset = 28;
+                if (version === 1) {
+                    let kidCount = view.getUint32(28);
+                    dataOffset = 32 + (kidCount * 16);
+                }
+                let dataSize = view.getUint32(dataOffset);
+                dataOffset += 4;
+                return bytes.subarray(dataOffset, dataOffset + dataSize);
+            }
+            return bytes;
+        }
+
+        window.POCKET_GENERATE_CHALLENGE = function(wvdB64, psshB64) {
+            try {
+                let wvdBytes = Util.b64.decode(wvdB64);
+                let device = new WidevineDevice(wvdBytes.buffer);
+                let privateKeyPem = `-----BEGIN RSA PRIVATE KEY-----\n${Util.b64.encode(device.private_key)}\n-----END RSA PRIVATE KEY-----`;
+                let psshBytes = getCleanPayload(psshB64);
+
+                window.activeSession = new Session(
+                    { privateKey: privateKeyPem, identifierBlob: device.client_id_bytes },
+                    psshBytes
+                );
+
+                let [challengeBytes, requestId] = window.activeSession.createLicenseRequest();
+                return Util.b64.encode(challengeBytes);
+            } catch (e) {
+                return "ERROR:" + e.message;
+            }
+        };
+
+        window.POCKET_DECRYPT_LICENSE = async function(licenseB64) {
+            try {
+                if (!window.activeSession) return "ERROR:Chưa có Session!";
+                let rawLicense = Util.b64.decode(licenseB64);
+                let keys = await window.activeSession.parseLicense(rawLicense);
+                return keys.map(k => `--key ${k.kid}:${k.k}`).join('\n');
+            } catch (e) {
+                return "ERROR:" + e.message;
+            }
+        };
+
+        window.POCKET_IS_READY = true;
+    </script>
+</body>
+</html>
