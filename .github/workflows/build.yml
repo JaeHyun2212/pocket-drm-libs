@@ -1,0 +1,39 @@
+name: Build PocketDRM Bundle
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "dist/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Bundle ESM & Merge Protocol
+        run: |
+          mkdir -p dist
+          npx --yes esbuild entry.js --bundle --format=iife --minify --outfile=dist/cdm.min.js
+          cat license_protocol.min.js > dist/pocket-drm.bundle.js
+          printf "\n;\n" >> dist/pocket-drm.bundle.js
+          cat dist/cdm.min.js >> dist/pocket-drm.bundle.js
+          rm dist/cdm.min.js
+
+      - name: Commit bundle
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dist/pocket-drm.bundle.js
+          git diff --staged --quiet || (git commit -m "chore: build pocket-drm.bundle.js" && git push)
