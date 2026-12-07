@@ -20,16 +20,64 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Bundle ESM & Merge Protocol
         run: |
           mkdir -p dist
-          npx --yes esbuild entry.js --bundle --format=iife --minify --outfile=dist/cdm.min.js
-          cat license_protocol.min.js > dist/pocket-drm.bundle.js
-          printf "\n;\n" >> dist/pocket-drm.bundle.js
-          cat dist/cdm.min.js >> dist/pocket-drm.bundle.js
-          rm dist/cdm.min.js
+          npm install --no-save esbuild
+          node -e '
+            const esbuild = require("esbuild");
+            const fs = require("fs");
+
+            const cdnShimPlugin = {
+              name: "cdn-global-shim",
+              setup(build) {
+                build.onResolve({ filter: /protobuf/i }, args => ({
+                  path: args.path,
+                  namespace: "shim-protobuf"
+                }));
+                build.onResolve({ filter: /forge/i }, args => ({
+                  path: args.path,
+                  namespace: "shim-forge"
+                }));
+                build.onResolve({ filter: /license_protocol/i }, args => ({
+                  path: args.path,
+                  namespace: "shim-proto-def"
+                }));
+
+                build.onLoad({ filter: /.*/, namespace: "shim-protobuf" }, () => ({
+                  contents: "module.exports = globalThis.protobuf;",
+                  loader: "js"
+                }));
+                build.onLoad({ filter: /.*/, namespace: "shim-forge" }, () => ({
+                  contents: "module.exports = globalThis.forge;",
+                  loader: "js"
+                }));
+                build.onLoad({ filter: /.*/, namespace: "shim-proto-def" }, () => ({
+                  contents: "module.exports = globalThis;",
+                  loader: "js"
+                }));
+              }
+            };
+
+            esbuild.build({
+              entryPoints: ["entry.js"],
+              bundle: true,
+              format: "iife",
+              minify: true,
+              outfile: "dist/cdm.min.js",
+              plugins: [cdnShimPlugin]
+            }).then(() => {
+              const proto = fs.readFileSync("license_protocol.min.js", "utf8");
+              const cdm = fs.readFileSync("dist/cdm.min.js", "utf8");
+              fs.writeFileSync("dist/pocket-drm.bundle.js", proto + "\n;\n" + cdm);
+              fs.unlinkSync("dist/cdm.min.js");
+            }).catch(err => {
+              console.error(err);
+              process.exit(1);
+            });
+          '
 
       - name: Commit bundle
         run: |
